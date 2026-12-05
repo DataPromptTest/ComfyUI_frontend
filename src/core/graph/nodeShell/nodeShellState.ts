@@ -67,7 +67,6 @@ export function createNodeShellState(
 
 const silencedNodes = new WeakSet<LGraphNode>()
 
-/** Runs `write` so tracked shell-state writes to `node` announce nothing. */
 export function writeNodeStateSilently(
   node: LGraphNode,
   write: () => void
