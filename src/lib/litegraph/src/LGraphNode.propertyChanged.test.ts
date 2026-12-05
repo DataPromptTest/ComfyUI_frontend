@@ -111,6 +111,64 @@ describe('LGraphNode shell-state change events', () => {
   })
 })
 
+describe('LGraphNode configure announcements', () => {
+  it('raises no change events when a graph configures its nodes', () => {
+    const source = new LGraph()
+    const saved = new LGraphNode('Saved')
+    source.add(saved)
+    saved.mode = LGraphEventMode.BYPASS
+    saved.color = '#123456'
+    saved.bgcolor = '#654321'
+    saved.shape = RenderShape.ROUND
+    const serialised = source.serialize()
+
+    const target = new LGraph()
+    const changes = observe(target)
+    target.configure(serialised)
+
+    expect(changes).toEqual([])
+    const restored = target.getNodeById(saved.id)
+    expect(restored?.mode).toBe(LGraphEventMode.BYPASS)
+    expect(restored?.color).toBe('#123456')
+    expect(restored?.bgcolor).toBe('#654321')
+    expect(restored?.shape).toBe(RenderShape.ROUND)
+  })
+
+  it('raises no change events when a node configures itself in a graph', () => {
+    const { graph, node } = attachedNode()
+    const changes = observe(graph)
+    const info = {
+      ...node.serialize(),
+      mode: LGraphEventMode.NEVER,
+      color: '#123456'
+    }
+
+    node.configure(info)
+
+    expect(changes).toEqual([])
+    expect(node.mode).toBe(LGraphEventMode.NEVER)
+    expect(node.color).toBe('#123456')
+  })
+
+  it('announces a write after configuring once, with old and new value', () => {
+    const { graph, node } = attachedNode()
+    node.configure({ ...node.serialize(), mode: LGraphEventMode.BYPASS })
+    const changes = observe(graph)
+
+    node.mode = LGraphEventMode.ALWAYS
+    node.mode = LGraphEventMode.ALWAYS
+
+    expect(changes).toEqual([
+      {
+        nodeId: node.id,
+        property: 'mode',
+        oldValue: LGraphEventMode.BYPASS,
+        newValue: LGraphEventMode.ALWAYS
+      }
+    ])
+  })
+})
+
 describe('LGraphNode flag serialization', () => {
   it('serializes a set flag, including false, and omits an unset one', () => {
     const { node } = attachedNode()

@@ -65,6 +65,21 @@ export function createNodeShellState(
   }
 }
 
+let silentNodeStateDepth = 0
+
+/**
+ * Runs `run` with `node:property:changed` suppressed for tracked shell-state
+ * writes. Values are still stored; only the announcement is skipped.
+ */
+export function withSilentNodeState<T>(run: () => T): T {
+  silentNodeStateDepth++
+  try {
+    return run()
+  } finally {
+    silentNodeStateDepth--
+  }
+}
+
 /**
  * Writes a shell-state field, emitting `node:property:changed` on change.
  * Returns whether the value changed.
@@ -78,6 +93,7 @@ export function setTrackedNodeState<K extends keyof NodeState>(
   if (oldValue === value) return false
 
   node._state[property] = value
+  if (silentNodeStateDepth > 0) return true
   node.graph?.trigger('node:property:changed', {
     nodeId: node.id,
     property,

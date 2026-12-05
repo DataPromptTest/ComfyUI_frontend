@@ -24,7 +24,8 @@ import { toValue } from 'vue'
 
 import {
   createNodeShellState,
-  setTrackedNodeState
+  setTrackedNodeState,
+  withSilentNodeState
 } from '@/core/graph/nodeShell/nodeShellState'
 import {
   calculateInputSlotPosFromSlot,
@@ -1295,144 +1296,148 @@ export class LGraphNode
    * configure a node from an object containing the serialized info
    */
   configure(info: ISerialisedNode): void {
-    hydrateExtensionPayload(this, info, NODE_CANONICAL_FIELDS)
-    if (this.graph) {
-      this.graph.incrementVersion()
-    }
-    for (const j in info) {
-      if (!isNodeCanonicalField(j)) continue
-      if (j == 'properties') {
-        for (const k in info.properties) {
-          this.properties[k] = info.properties[k]
-          this.onPropertyChanged?.(k, info.properties[k])
+    withSilentNodeState(() => {
+      hydrateExtensionPayload(this, info, NODE_CANONICAL_FIELDS)
+      if (this.graph) {
+        this.graph.incrementVersion()
+      }
+      for (const j in info) {
+        if (!isNodeCanonicalField(j)) continue
+        if (j == 'properties') {
+          for (const k in info.properties) {
+            this.properties[k] = info.properties[k]
+            this.onPropertyChanged?.(k, info.properties[k])
+          }
+          continue
         }
-        continue
+
+        if (j === 'type') continue
+
+        if (j === 'id') {
+          if (this._graphScope) continue
+          const id = toNodeId(info.id)
+          if (id !== UNASSIGNED_NODE_ID) this.id = id
+          continue
+        }
+
+        configureCanonicalField(this, j, info[j])
       }
 
-      if (j === 'type') continue
-
-      if (j === 'id') {
-        if (this._graphScope) continue
-        const id = toNodeId(info.id)
-        if (id !== UNASSIGNED_NODE_ID) this.id = id
-        continue
+      if (!info.title) {
+        this.title = this.constructor.title ?? ''
       }
 
-      configureCanonicalField(this, j, info[j])
-    }
-
-    if (!info.title) {
-      this.title = this.constructor.title ?? ''
-    }
-
-    this.inputs = this.inputs.map((input) =>
-      toClass(NodeInputSlot, input, this)
-    )
-    for (const [i, input] of this.inputs.entries()) {
-      const serialisedLink = info.inputs?.[i]?.link
-      const link =
-        this.graph && serialisedLink != null
-          ? this.graph.links.get(toLinkId(serialisedLink))
-          : null
-      this.onConnectionsChange?.(NodeSlotType.INPUT, i, true, link, input)
-      this.onInputAdded?.(input)
-    }
-
-    this.outputs = this.outputs.map((output) =>
-      toClass(NodeOutputSlot, output, this)
-    )
-    for (const [i, output] of this.outputs.entries()) {
-      const serialisedLinks = info.outputs?.[i]?.links
-      if (!serialisedLinks) continue
-
-      for (const linkId of serialisedLinks) {
-        const link = this.graph ? this.graph.links.get(toLinkId(linkId)) : null
-        this.onConnectionsChange?.(NodeSlotType.OUTPUT, i, true, link, output)
-      }
-      this.onOutputAdded?.(output)
-    }
-
-    this._internalConfigureAfterSlots?.()
-
-    realignGroupWidgetChildLinks(this, info)
-
-    const restoration = createWidgetRestorationState(
-      info,
-      nodeDefinition(this)?.fallbackWidgetsValuesNames
-    )
-    const namedValues = restoration.named
-    const graphId = this.graph?.rootGraph.id ?? zeroUuid
-    if (info.properties)
-      useWidgetComponents().prepareNode(this.properties, info.properties)
-    try {
-      useWidgetValueStore().setNodeWidgetRestoration(
-        graphId,
-        this.id,
-        restoration
+      this.inputs = this.inputs.map((input) =>
+        toClass(NodeInputSlot, input, this)
       )
+      for (const [i, input] of this.inputs.entries()) {
+        const serialisedLink = info.inputs?.[i]?.link
+        const link =
+          this.graph && serialisedLink != null
+            ? this.graph.links.get(toLinkId(serialisedLink))
+            : null
+        this.onConnectionsChange?.(NodeSlotType.INPUT, i, true, link, input)
+        this.onInputAdded?.(input)
+      }
 
-      if (this.widgets) {
-        for (const [index] of this.widgets.entries()) {
-          const w = legacyArrayItem(this.widgets, index)
-          if (!w) continue
+      this.outputs = this.outputs.map((output) =>
+        toClass(NodeOutputSlot, output, this)
+      )
+      for (const [i, output] of this.outputs.entries()) {
+        const serialisedLinks = info.outputs?.[i]?.links
+        if (!serialisedLinks) continue
 
-          const input = this.inputs.find((i) => i.widget?.name === w.name)
-          if (input?.label) w.label = input.label
-
-          if (
-            w.options.property &&
-            this.properties[w.options.property] != undefined
-          )
-            w.value = JSON.parse(
-              JSON.stringify(this.properties[w.options.property])
-            )
+        for (const linkId of serialisedLinks) {
+          const link = this.graph
+            ? this.graph.links.get(toLinkId(linkId))
+            : null
+          this.onConnectionsChange?.(NodeSlotType.OUTPUT, i, true, link, output)
         }
+        this.onOutputAdded?.(output)
+      }
 
-        let positionalIndex = 0
-        for (let index = 0; index < this.widgets.length; index++) {
-          const widget = this.widgets[index]
-          if (widget.serialize === false) continue
-          const restored = useWidgetValueStore().getRestoredWidgetValue(
-            graphId,
-            this.id,
-            widget,
-            getWidgetRestorationSlot(
-              this,
+      this._internalConfigureAfterSlots?.()
+
+      realignGroupWidgetChildLinks(this, info)
+
+      const restoration = createWidgetRestorationState(
+        info,
+        nodeDefinition(this)?.fallbackWidgetsValuesNames
+      )
+      const namedValues = restoration.named
+      const graphId = this.graph?.rootGraph.id ?? zeroUuid
+      if (info.properties)
+        useWidgetComponents().prepareNode(this.properties, info.properties)
+      try {
+        useWidgetValueStore().setNodeWidgetRestoration(
+          graphId,
+          this.id,
+          restoration
+        )
+
+        if (this.widgets) {
+          for (const [index] of this.widgets.entries()) {
+            const w = legacyArrayItem(this.widgets, index)
+            if (!w) continue
+
+            const input = this.inputs.find((i) => i.widget?.name === w.name)
+            if (input?.label) w.label = input.label
+
+            if (
+              w.options.property &&
+              this.properties[w.options.property] != undefined
+            )
+              w.value = JSON.parse(
+                JSON.stringify(this.properties[w.options.property])
+              )
+          }
+
+          let positionalIndex = 0
+          for (let index = 0; index < this.widgets.length; index++) {
+            const widget = this.widgets[index]
+            if (widget.serialize === false) continue
+            const restored = useWidgetValueStore().getRestoredWidgetValue(
+              graphId,
+              this.id,
               widget,
-              positionalIndex++,
-              restoration.positional.length
+              getWidgetRestorationSlot(
+                this,
+                widget,
+                positionalIndex++,
+                restoration.positional.length
+              )
             )
-          )
-          if (restored) widget.value = restored.value
+            if (restored) widget.value = restored.value
+          }
         }
-      }
-      if (this.pinned) this.resizable = false
+        if (this.pinned) this.resizable = false
 
-      if (this.widgets_up) {
-        console.warn(
-          `[LiteGraph] Node type "${this.type}" uses deprecated property "widgets_up". ` +
-            'This property is unsupported and will be removed. ' +
-            'Use "widgets_start_y" or a custom arrange() override instead.'
-        )
-      }
+        if (this.widgets_up) {
+          console.warn(
+            `[LiteGraph] Node type "${this.type}" uses deprecated property "widgets_up". ` +
+              'This property is unsupported and will be removed. ' +
+              'Use "widgets_start_y" or a custom arrange() override instead.'
+          )
+        }
 
-      this.onConfigure?.(extensionConfigureView(this, info))
-      if (this.widgets && namedValues) {
-        const legacyShadow = computeLegacyWidgetShadow(
-          this.widgets,
-          info.widgets_values
-        )
-        reportNamedValuesShadowDiff(
-          this,
-          diffNamedValuesShadow(namedValues, legacyShadow)
-        )
+        this.onConfigure?.(extensionConfigureView(this, info))
+        if (this.widgets && namedValues) {
+          const legacyShadow = computeLegacyWidgetShadow(
+            this.widgets,
+            info.widgets_values
+          )
+          reportNamedValuesShadowDiff(
+            this,
+            diffNamedValuesShadow(namedValues, legacyShadow)
+          )
+        }
+      } finally {
+        clearWidgetRestorationSlots(this)
+        useWidgetValueStore().clearNodeWidgetRestoration(graphId, this.id)
       }
-    } finally {
-      clearWidgetRestorationSlots(this)
-      useWidgetValueStore().clearNodeWidgetRestoration(graphId, this.id)
-    }
-    if (info.properties && this.graph?.getNodeById(this.id) === this)
-      useWidgetComponents().adoptNode(graphId, this.id, this.properties)
+      if (info.properties && this.graph?.getNodeById(this.id) === this)
+        useWidgetComponents().adoptNode(graphId, this.id, this.properties)
+    })
   }
 
   /**
